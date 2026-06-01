@@ -1,0 +1,709 @@
+{
+  "name": "Job Search Automation",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 3
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        0,
+        -480
+      ],
+      "id": "47a2dfa1-5785-4a8b-b915-7fdfc624b82d",
+      "name": "Schedule Trigger"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        176,
+        -368
+      ],
+      "id": "7b54d93c-f784-4198-ab1f-b4d18dadb3b4",
+      "name": "Merge"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -272
+      ],
+      "id": "a27d83c9-d4c0-42e5-a328-738681e6ca8e",
+      "name": "Manual Trigger"
+    },
+    {
+      "parameters": {
+        "jsCode": "return items.map(item => {\n  const job = item.json;\n  let score = 0;\n  const title = (job.Title || '').toLowerCase();\n  const salary = (job.Salary || '').toLowerCase();\n  const remote = (job.Remote || '').toLowerCase();\n  const description = (job.description || '').toLowerCase();\n  const location = (job.Location || '').toLowerCase();\n\n  // +3 points — title matches target roles\n  if (title.includes('helpdesk') ||\n      title.includes('help desk') ||\n      title.includes('network administrator') ||\n      title.includes('it support') ||\n      title.includes('entry level') ||\n      title.includes('level 1') ||\n      title.includes('tier 1') ||\n      title.includes('technical support') ||\n      title.includes('tech support') ||\n      title.includes('desktop support') ||\n      title.includes('service desk') ||\n      title.includes('field technician') ||\n      title.includes('it technician') ||\n      title.includes('informatique') ||\n      title.includes('technicien') ||\n      title.includes('soutien')) {\n    score += 3;\n  }\n\n  // +3 points — Canadian locations\n  if (location.includes('montreal') ||\n      location.includes('montréal') ||\n      location.includes('ottawa') ||\n      location.includes('ontario') ||\n      location.includes('quebec') ||\n      location.includes('québec') ||\n      location.includes('longueuil') ||\n      location.includes('laval') ||\n      location.includes('brossard') ||\n      location.includes('canada')) {\n    score += 3;\n  }\n\n  // -3 points — Non Canadian locations\n  if (location.includes('germany') ||\n      location.includes('united kingdom') ||\n      location.includes('australia') ||\n      location.includes('india') ||\n      location.includes('brazil') ||\n      location.includes('europe') ||\n      location.includes('france') ||\n      location.includes('florianópolis') ||\n      location.includes('belo horizonte')) {\n    score -= 3;\n  }\n\n  // +2 points — remote or hybrid\n  if (remote === 'yes' ||\n      description.includes('remote') ||\n      description.includes('hybrid')) {\n    score += 2;\n  }\n\n  // +2 points — salary listed\n  if (salary !== 'not listed' && salary !== '') {\n    score += 2;\n  }\n\n  return {\n    json: {\n      ...job,\n      Score: score,\n      'Score Label': score >= 7 ? '🔥 Hot' : score >= 4 ? '👍 Good' : '🔎 Ok'\n    }\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1072,
+        -448
+      ],
+      "id": "c7c18d45-20eb-4dad-a306-7c4ed337994b",
+      "name": "Code-Scoring"
+    },
+    {
+      "parameters": {
+        "jsCode": "const results = [];\n\nfor (const item of items) {\n  const data = item.json;\n\n  // Remotive format\n  if (data.jobs && Array.isArray(data.jobs)) {\n    for (const job of data.jobs) {\n      results.push({\n        json: {\n          Title: job.title || '',\n          Company: job.company_name || '',\n          Location: job.candidate_required_location || 'Remote',\n          Remote: 'Yes',\n          Salary: job.salary || 'Not listed',\n          Date_Posted: job.publication_date || '',\n          URL: job.url || '',\n          source: 'Remotive',\n          description: (job.description || '').replace(/<[^>]*>/g, '').substring(0, 300)\n        }\n      });\n    }\n  }\n\n  // Adzuna format\n  if (data.results && Array.isArray(data.results)) {\n    for (const job of data.results) {\n      results.push({\n        json: {\n          Title: job.title || '',\n          Company: job.company?.display_name || '',\n          Location: job.location?.display_name || '',\n          Remote: 'No',\n          Salary: job.salary_min\n            ? '$' + Math.round(job.salary_min) + ' - $' + Math.round(job.salary_max)\n            : 'Not listed',\n          Date_Posted: job.created || '',\n          URL: job.redirect_url || '',\n          source: 'Adzuna',\n          description: (job.description || '').replace(/<[^>]*>/g, '').substring(0, 300)\n        }\n      });\n    }\n  }\n\n  // Job Bank Atom RSS format\n  if (data.feed && data.feed.entry) {\n    const entries = Array.isArray(data.feed.entry)\n      ? data.feed.entry\n      : [data.feed.entry];\n    for (const job of entries) {\n      const summary = job.summary || '';\n      const location = summary.match(/Location:<\\/strong>\\s*([^<]+)/)?.[1]?.trim() || '';\n      const employer = summary.match(/Employer:<\\/strong>\\s*([^<]+)/)?.[1]?.trim() || '';\n      const salary = summary.match(/Salary:<\\/strong>\\s*([^<]+)/)?.[1]?.trim() || 'Not listed';\n      results.push({\n        json: {\n          Title: job.title || '',\n          Company: employer,\n          Location: location,\n          Remote: 'No',\n          Salary: salary,\n          Date_Posted: job.updated || '',\n          URL: job.link?.['@_href'] || job.link || '',\n          source: 'JobBank',\n          description: summary.replace(/<[^>]*>/g, '').substring(0, 300)\n        }\n      });\n    }\n  }\n\n  // Arbeitnow format\n  if (data.data && Array.isArray(data.data)) {\n    for (const job of data.data) {\n      results.push({\n        json: {\n          Title: job.title || '',\n          Company: job.company_name || '',\n          Location: job.location || '',\n          Remote: job.remote ? 'Yes' : 'No',\n          Salary: 'Not listed',\n          Date_Posted: job.created_at || '',\n          URL: job.url || '',\n          source: 'Arbeitnow',\n          description: (job.description || '').replace(/<[^>]*>/g, '').substring(0, 300)\n        }\n      });\n    }\n  }\n}\n\nif (results.length === 0) {\n  return [{ json: { Title: '', URL: '', Location: '', error: 'No jobs found' } }];\n}\n\nreturn results;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        896,
+        -432
+      ],
+      "id": "0bfddccc-aa58-460b-bf87-b6225ad535c1",
+      "name": "Code-Normalize",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "url": "https://api.adzuna.com/v1/api/jobs/ca/search/1",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "app_id",
+              "value": "60a81979"
+            },
+            {
+              "name": "app_key",
+              "value": "9cc4dc56caab4f9e8b96582a5788edca"
+            },
+            {
+              "name": "results_per_page",
+              "value": "20"
+            },
+            {
+              "name": "what",
+              "value": "IT support"
+            },
+            {
+              "name": "where",
+              "value": "Quebec"
+            },
+            {
+              "name": "distance",
+              "value": "25"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        352,
+        -400
+      ],
+      "id": "7585d660-0832-44a8-8fe4-32f5e1ef66a7",
+      "name": "HTTP-Adzuna"
+    },
+    {
+      "parameters": {
+        "numberInputs": 5
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        752,
+        -480
+      ],
+      "id": "55b6e994-c4cc-4564-9031-a1658597d78f",
+      "name": "Merge-Results"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "e08522ed-5527-4b2b-9ac4-c7fe3b8d378a",
+              "leftValue": "={{ $json.URL }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            },
+            {
+              "id": "6cd38f8a-53b8-40a6-abfb-4bc49e14622c",
+              "leftValue": "={{ $json.Title }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            },
+            {
+              "id": "458eeb1f-1cac-41e9-9014-2bd1846670c3",
+              "leftValue": "={{ $json.Location }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.3,
+      "position": [
+        1248,
+        -432
+      ],
+      "id": "3eeb6421-2f59-4947-8f72-32609a1deb32",
+      "name": "Filter"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1FwyEHs2s3KPkBJnopTGXjG3zVHIM11pYxotNJCGeA2U",
+          "mode": "list",
+          "cachedResultName": "Job Search Tracker",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1FwyEHs2s3KPkBJnopTGXjG3zVHIM11pYxotNJCGeA2U/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Sheet1",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1FwyEHs2s3KPkBJnopTGXjG3zVHIM11pYxotNJCGeA2U/edit#gid=0"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Date Found": "={{ $now }}",
+            "Title": "={{ $json.Title }}",
+            "Company": "={{ $json.Company }}",
+            "Location": "={{ $json.Location }}",
+            "Remote": "={{ $json.Remote }}",
+            "Salary": "={{ $json.Salary }}",
+            "Score": "={{ $json.Score }}",
+            "Score Label": "={{ $json['Score Label'] }}",
+            "URL": "={{ $json.url }}",
+            "Status": "New",
+            "cover_letter": "={{ $json.cover_letter }}"
+          },
+          "matchingColumns": [
+            "URL"
+          ],
+          "schema": [
+            {
+              "id": "Date Found",
+              "displayName": "Date Found",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Title",
+              "displayName": "Title",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Company",
+              "displayName": "Company",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Location",
+              "displayName": "Location",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Remote",
+              "displayName": "Remote",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Salary",
+              "displayName": "Salary",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Score",
+              "displayName": "Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Score Label",
+              "displayName": "Score Label",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "URL",
+              "displayName": "URL",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Status",
+              "displayName": "Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "cover_letter",
+              "displayName": "cover_letter",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1472,
+        -432
+      ],
+      "id": "674c04ec-8be2-4793-b235-2d3b098b19d6",
+      "name": "Append row in sheet",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "aMNubhOXJ86jVfIi",
+          "name": "Google Sheets account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "7004058593",
+        "text": "=🎯 New IT Job Found!\n\n💼 {{ $json.Title }}\n🏢 {{ $json.Company }}\n📍 {{ $json.Location }}\n💰 {{ $json.Salary }}\n⭐ {{ $json.Score }} {{ $json[\"Score Label\"] }}\n\n👉 {{ $json.URL }}\n\n🤖 Job Search Bot",
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1840,
+        -240
+      ],
+      "id": "bebc4e23-dc54-417f-b316-cddadf24c071",
+      "name": "Send a text message",
+      "webhookId": "17a1e548-3f23-4725-a279-8e7d490f029e",
+      "credentials": {
+        "telegramApi": {
+          "id": "JzJ1ZgNEuZ75bGCq",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "https://www.jobbank.gc.ca/jobsearch/jobsearch?fgeo=0065&fgeo=25154&fgeo=9193&fage=30&fcid=15940&fcid=17873&fcid=22507&fcid=27177&fcid=295849&fcid=295918&fcid=296085&fcid=296811&fcid=296823&fcid=296881&fn21=20012&fn21=21220&fn21=22221&term=information+technology&page=1&sort=M",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        352,
+        -560
+      ],
+      "id": "992c3c71-4a78-4401-97ba-cd02de0cf930",
+      "name": "HTTP-JobBank"
+    },
+    {
+      "parameters": {
+        "url": "https://remotive.com/api/remote-jobs?category=it&limit=20",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        368,
+        -208
+      ],
+      "id": "21b8993c-ff70-43a4-986a-febe7058419d",
+      "name": "HTTP-remotive"
+    },
+    {
+      "parameters": {
+        "url": "https://www.arbeitnow.com/api/job-board-api?tags[]=helpdesk&tags[]=it-support",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        352,
+        -32
+      ],
+      "id": "3aa25f9e-0e5b-48ca-891b-1f2bb0326e80",
+      "name": "HTTP Request"
+    },
+    {
+      "parameters": {
+        "url": "https://api.adzuna.com/v1/api/jobs/ca/search/1",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "app_id",
+              "value": "60a81979"
+            },
+            {
+              "name": "app_key",
+              "value": "9cc4dc56caab4f9e8b96582a5788edca"
+            },
+            {
+              "name": "results_per_page",
+              "value": "20"
+            },
+            {
+              "name": "what",
+              "value": "IT"
+            },
+            {
+              "name": "where",
+              "value": "Ottawa"
+            },
+            {
+              "name": "distance",
+              "value": "25"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        352,
+        144
+      ],
+      "id": "ed98d23b-8fd8-428d-a8de-28f86732b92e",
+      "name": "HTTP -Adzuna-Ottawa"
+    },
+    {
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        1648,
+        -480
+      ],
+      "id": "0180e3d7-69ec-4f0c-a919-53399931e1ff",
+      "name": "Aggregate"
+    },
+    {
+      "parameters": {
+        "sendTo": "id1221lr@gmail.com",
+        "subject": "={{ $now.toFormat('dd/MM/yyyy') }} — New IT Jobs Found",
+        "message": "=<h2>🎯 Your Daily IT Job Report</h2>\n<p>New jobs found today! Check your Google Sheet for the full list.</p>\n<p>Here are your top matches:</p>\n\n{{ $json.data.slice(0,10).map(job => \n'<hr><p><b>💼 ' + job.Title + '</b></p>' +\n'<p>🏢 ' + job.Company + '</p>' +\n'<p>📍 ' + job.Location + '</p>' +\n'<p>💰 ' + job.Salary + '</p>' +\n'<p>⭐ ' + job.Score + '</p>' +\n'<p><a href=\"' + job.URL + '\">👉 Apply Now</a></p>'\n).join('') }}\n\n<hr>\n<small>🤖 Sent automatically by your Job Search Bot</small>",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        1856,
+        -480
+      ],
+      "id": "89f76f07-b1dc-40d5-b744-aa39d7fe6502",
+      "name": "Send a message",
+      "webhookId": "0d4dad0f-966b-45dd-a74c-87d2e037a96f",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "dLJMAxsU8WsodHjr",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        1664,
+        -336
+      ],
+      "id": "cce0eb5e-4a48-44fc-990c-60ddf019cfa9",
+      "name": "Aggregate1"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Merge": {
+      "main": [
+        [
+          {
+            "node": "HTTP-remotive",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "HTTP-JobBank",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "HTTP-Adzuna",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "HTTP -Adzuna-Ottawa",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code-Normalize": {
+      "main": [
+        [
+          {
+            "node": "Code-Scoring",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code-Scoring": {
+      "main": [
+        [
+          {
+            "node": "Filter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP-Adzuna": {
+      "main": [
+        [
+          {
+            "node": "Merge-Results",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Merge-Results": {
+      "main": [
+        [
+          {
+            "node": "Code-Normalize",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter": {
+      "main": [
+        [
+          {
+            "node": "Append row in sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append row in sheet": {
+      "main": [
+        [
+          {
+            "node": "Aggregate",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Aggregate1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP-JobBank": {
+      "main": [
+        [
+          {
+            "node": "Merge-Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP-remotive": {
+      "main": [
+        [
+          {
+            "node": "Merge-Results",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "Merge-Results",
+            "type": "main",
+            "index": 3
+          }
+        ]
+      ]
+    },
+    "HTTP -Adzuna-Ottawa": {
+      "main": [
+        [
+          {
+            "node": "Merge-Results",
+            "type": "main",
+            "index": 4
+          }
+        ]
+      ]
+    },
+    "Aggregate": {
+      "main": [
+        [
+          {
+            "node": "Send a message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate1": {
+      "main": [
+        [
+          {
+            "node": "Send a text message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "versionId": "247ddf52-ba55-4cb2-b56c-12937746ea43",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "62b38d974eea788734e5f0648e1196262b0cd4bef172ddd2cf9bd5cc1dd4e8f3"
+  },
+  "id": "PteAI5x0raQCBTFi",
+  "tags": []
+}
